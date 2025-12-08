@@ -49,6 +49,10 @@ def main():
                     seen_ids.add(track['id'])
         else:
             # Use user 1 data for both users (testing mode)
+            print("\n⚠ WARNING: User 2 data not found. Using User 1 data for both users.")
+            print("   This is for testing only. For proper blending, collect data for User 2.")
+            print("   Run: python src/data/collect_data.py")
+            print()
             user_2_data = user_1_data.copy()
         
         print(f"Candidate pool size: {len(candidate_pool)} songs")

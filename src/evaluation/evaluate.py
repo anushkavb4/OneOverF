@@ -163,13 +163,22 @@ def main():
     user_2_path = Path("data/raw/user_2_data.pkl")
     
     if not user_1_path.exists():
-        print("Error: User data not found!")
+        print("Error: User 1 data not found!")
+        print("Please run data collection first:")
+        print("  python src/data/collect_data.py")
+        return
+    
+    if not user_2_path.exists():
+        print("Error: User 2 data not found!")
+        print("The blend system requires TWO users to work properly.")
+        print("Please run data collection first:")
+        print("  python src/data/collect_data.py")
         return
     
     try:
         env = create_blend_environment(
             user_1_path=str(user_1_path),
-            user_2_path=str(user_2_path) if user_2_path.exists() else None,
+            user_2_path=str(user_2_path),
             playlist_length=PLAYLIST_LENGTH
         )
         
@@ -201,4 +210,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

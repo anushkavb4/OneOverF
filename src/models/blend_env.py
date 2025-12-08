@@ -87,6 +87,7 @@ class BlendEnv(gym.Env):
         self.current_playlist = []
         self.current_playlist_tracks = []  # Track dicts for computing features
         self.step_count = 0
+        self.available_actions = set(range(len(self.candidate_songs)))
         
     def _prepare_candidate_features(self):
         """Precompute feature vectors for all candidate songs."""
@@ -205,24 +206,32 @@ class BlendEnv(gym.Env):
         
         user_satisfaction = avg_satisfaction * 0.7 + balance * 0.3
         
-        # Diversity bonus: reward variety in playlist
+        # Diversity bonus: reward variety in playlist (increased weight)
         diversity = self._compute_playlist_features()['diversity']
-        diversity_bonus = diversity
+        diversity_bonus = diversity * 1.5  # Increased diversity reward
+        
+        # Artist diversity: reward selecting songs from different artists
+        current_artists = set()
+        for track in self.current_playlist_tracks:
+            current_artists.update(track.get('artists', []))
+        artist_diversity = len(current_artists) / max(len(self.current_playlist_tracks), 1)
+        artist_diversity_bonus = artist_diversity * 0.3
         
         # Repetition penalty: penalize selecting songs already in playlist
         repetition_penalty = 0.0
         if selected_song['id'] in self.current_playlist:
-            repetition_penalty = -1.0  # Strong penalty for duplicates
+            repetition_penalty = -2.0  # Strong penalty for duplicates
         
         # Combine rewards
         reward = (
             self.reward_weights['user_satisfaction_alpha'] * user_satisfaction +
             self.reward_weights['diversity_beta'] * diversity_bonus +
-            self.reward_weights['repetition_penalty_gamma'] * repetition_penalty
+            self.reward_weights['repetition_penalty_gamma'] * repetition_penalty +
+            artist_diversity_bonus
         )
         
         # Bonus for progress: reward longer playlists
-        progress_bonus = len(self.current_playlist) * 0.01  # Small bonus per song
+        progress_bonus = len(self.current_playlist) * 0.015  # Increased bonus per song
         reward += progress_bonus
         
         return float(reward)
@@ -248,6 +257,7 @@ class BlendEnv(gym.Env):
         self.current_playlist = []
         self.current_playlist_tracks = []
         self.step_count = 0
+        self.available_actions = set(range(len(self.candidate_songs)))
         
         # Get initial state
         observation = self._get_state()
@@ -257,6 +267,13 @@ class BlendEnv(gym.Env):
         }
         
         return observation, info
+    
+    def get_valid_actions(self) -> List[int]:
+        """Get list of valid (non-duplicate) action indices."""
+        return [
+            i for i in range(len(self.candidate_songs))
+            if self.candidate_songs[i]['id'] not in self.current_playlist
+        ]
     
     def step(self, action: int) -> Tuple[np.ndarray, float, bool, bool, Dict]:
         """
@@ -268,6 +285,15 @@ class BlendEnv(gym.Env):
         Returns:
             observation, reward, terminated, truncated, info
         """
+        # Convert action to int (model.predict might return numpy array or scalar)
+        if isinstance(action, np.ndarray):
+            # Handle numpy arrays (including 0-dimensional scalars)
+            action = int(action.item() if action.size > 0 else 0)
+        elif isinstance(action, list):
+            action = int(action[0] if len(action) > 0 else 0)
+        else:
+            action = int(action)
+        
         # Validate action
         if action < 0 or action >= len(self.candidate_songs):
             action = 0  # Default to first song if invalid
@@ -275,13 +301,24 @@ class BlendEnv(gym.Env):
         # Get selected song
         selected_song = self.candidate_songs[action]
         
-        # Check for duplicate (terminate episode if duplicate selected)
+        # Check for duplicate - use action masking to find valid alternative
         terminated = False
+        
+        # If duplicate, STRONGLY penalize - don't auto-correct during training
+        # This forces the model to learn to avoid duplicates
         if selected_song['id'] in self.current_playlist:
-            # Penalty for duplicate (configurable)
-            duplicate_penalty = self.reward_weights.get('duplicate_penalty', -2.0)
-            reward = duplicate_penalty
-            terminated = True
+            # STRONG negative reward - model must learn duplicates are bad
+            reward = -5.0
+            self.step_count += 1
+            
+            # Don't add duplicate - let model learn from penalty
+            # Only terminate if we've tried too many times
+            if self.step_count >= self.playlist_length * 3:
+                terminated = True
+            else:
+                terminated = False
+                # Update info to show duplicate was selected
+                selected_song = {'name': f"DUPLICATE: {selected_song['name']}", 'artists': selected_song.get('artists', [])}
         else:
             # Add song to playlist
             self.current_playlist.append(selected_song['id'])
@@ -290,9 +327,12 @@ class BlendEnv(gym.Env):
             # Compute reward
             reward = self._compute_reward(selected_song, action)
             
+            # Remove from available actions
+            self.available_actions.discard(action)
+            
             # Check if playlist is complete
             self.step_count += 1
-            if self.step_count >= self.playlist_length:
+            if len(self.current_playlist) >= self.playlist_length:
                 terminated = True
         
         # Get new state
@@ -305,8 +345,9 @@ class BlendEnv(gym.Env):
         info = {
             'playlist_length': len(self.current_playlist),
             'episode_step': self.step_count,
-            'selected_song': selected_song['name'],
-            'selected_artists': ', '.join(selected_song.get('artists', []))
+            'selected_song': selected_song.get('name', 'Unknown'),
+            'selected_artists': ', '.join(selected_song.get('artists', [])) if isinstance(selected_song.get('artists'), list) else str(selected_song.get('artists', '')),
+            'is_duplicate': selected_song.get('id', '') in self.current_playlist if 'id' in selected_song else False
         }
         
         return observation, reward, terminated, truncated, info

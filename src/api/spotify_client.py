@@ -30,14 +30,47 @@ class SpotifyClient:
             )
         
         # User-specific client (for user data like top tracks)
-        self.sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
-            client_id=SPOTIFY_CLIENT_ID,
-            client_secret=SPOTIFY_CLIENT_SECRET,
-            redirect_uri=SPOTIFY_REDIRECT_URI,
-            scope=SPOTIFY_SCOPE,
-            cache_path=cache_path,
-            open_browser=True  # Automatically open browser for auth
-        ))
+        # Try to open browser, but don't fail if it doesn't work
+        try:
+            import webbrowser
+            # Try to open browser, but catch any errors
+            self.sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
+                client_id=SPOTIFY_CLIENT_ID,
+                client_secret=SPOTIFY_CLIENT_SECRET,
+                redirect_uri=SPOTIFY_REDIRECT_URI,
+                scope=SPOTIFY_SCOPE,
+                cache_path=cache_path,
+                open_browser=True  # Try to open browser for auth
+            ))
+        except Exception as e:
+            # If browser opening fails, try without it and print URL manually
+            print(f"\n⚠ Browser didn't open automatically. You'll need to open the URL manually.")
+            print(f"Error: {e}\n")
+            self.sp = spotipy.Spotify(auth_manager=SpotifyOAuth(
+                client_id=SPOTIFY_CLIENT_ID,
+                client_secret=SPOTIFY_CLIENT_SECRET,
+                redirect_uri=SPOTIFY_REDIRECT_URI,
+                scope=SPOTIFY_SCOPE,
+                cache_path=cache_path,
+                open_browser=False  # Don't try to open browser
+            ))
+            # Get the auth URL manually
+            auth_url = self.sp.auth_manager.get_authorize_url()
+            print("=" * 60)
+            print("Please open this URL in your browser to authenticate:")
+            print("=" * 60)
+            print(auth_url)
+            print("=" * 60)
+            print("\nAfter authorizing, you'll be redirected to a page.")
+            print("Copy the FULL URL from your browser's address bar and paste it here:")
+            response = input("\nPaste the redirect URL here: ").strip()
+            try:
+                code = self.sp.auth_manager.parse_response_code(response)
+                token_info = self.sp.auth_manager.get_access_token(code)
+                print("✓ Authentication successful!")
+            except Exception as auth_error:
+                print(f"✗ Authentication failed: {auth_error}")
+                raise
         
         # Public API client (for audio features - doesn't need user auth)
         # Use client credentials for public endpoints
@@ -246,10 +279,23 @@ class SpotifyClient:
         Returns:
             List of recommended track dictionaries
         """
-        recommendations = self.sp.recommendations(
-            seed_tracks=[track_id],
-            limit=min(limit, 100)
-        )
+        # Skip API call for mock/test track IDs
+        if track_id.startswith('test_track_') or not track_id.startswith('spotify:track:'):
+            # This is a mock track ID, can't use Spotify API
+            return []
+        
+        try:
+            recommendations = self.sp.recommendations(
+                seed_tracks=[track_id],
+                limit=min(limit, 100)
+            )
+        except Exception as e:
+            # If API fails, return empty list instead of raising
+            error_str = str(e)
+            if "400" in error_str or "Unsupported URL" in error_str:
+                # Invalid track ID or API issue
+                return []
+            raise
         
         tracks = recommendations.get('tracks', [])
         track_ids = [track['id'] for track in tracks]

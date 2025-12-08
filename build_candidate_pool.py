@@ -30,16 +30,39 @@ def main():
     collector = DataCollector()
     user_1_data = collector.load_user_data("user_1_data.pkl")
     
-    # Load or create user 2 data
+    # Load user 2 data
     if user_2_path.exists():
         print("Loading User 2 data...")
         user_2_data = collector.load_user_data("user_2_data.pkl")
     else:
-        print("User 2 data not found. Using User 1 data for both users.")
-        user_2_data = user_1_data.copy()
+        print("\n" + "=" * 60)
+        print("ERROR: User 2 data not found!")
+        print("=" * 60)
+        print(f"Expected file: {user_2_path}")
+        print("\nThe blend system requires TWO users to work properly.")
+        print("Please collect data for User 2 first:")
+        print("  python src/data/collect_data.py")
+        print("\nIf you want to test with a single user, you should:")
+        print("1. Collect data for User 2 (even if it's a different account)")
+        print("2. Or create a copy: cp data/raw/user_1_data.pkl data/raw/user_2_data.pkl")
+        print("   (Note: This will blend a user with themselves, which isn't ideal)")
+        sys.exit(1)
     
-    print(f"User 1: {user_1_data['num_tracks']} tracks, {len(user_1_data['genres'])} genres")
-    print(f"User 2: {user_2_data['num_tracks']} tracks, {len(user_2_data['genres'])} genres")
+    # Validate users are different
+    user_1_id = user_1_data.get('user_id', 'unknown')
+    user_2_id = user_2_data.get('user_id', 'unknown')
+    
+    print(f"User 1: {user_1_data['num_tracks']} tracks, {len(user_1_data['genres'])} genres (ID: {user_1_id})")
+    print(f"User 2: {user_2_data['num_tracks']} tracks, {len(user_2_data['genres'])} genres (ID: {user_2_id})")
+    
+    if user_1_id == user_2_id:
+        print("\n" + "=" * 60)
+        print("⚠ WARNING: Both users have the same User ID!")
+        print("=" * 60)
+        print("You're building a candidate pool for the same user twice.")
+        print("This will still work, but for a proper blend, use two different users.")
+        print("=" * 60)
+        print()
     print()
     
     # Build candidate pool
@@ -80,4 +103,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 

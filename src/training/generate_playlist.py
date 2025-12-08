@@ -3,6 +3,7 @@ Generate a blend playlist using a trained RL model.
 """
 from pathlib import Path
 from typing import List, Dict
+import numpy as np
 
 from stable_baselines3 import DQN
 
@@ -41,41 +42,109 @@ def generate_blend_playlist(
     print(f"Loading model from {model_path}...")
     model = DQN.load(model_path)
     
+    # Validate both user data files exist
+    if not Path(user_1_path).exists():
+        raise FileNotFoundError(f"User 1 data not found at {user_1_path}. Please run data collection first.")
+    
+    if not Path(user_2_path).exists():
+        raise FileNotFoundError(
+            f"User 2 data not found at {user_2_path}. "
+            "The blend system requires TWO users. Please run data collection first: "
+            "python src/data/collect_data.py"
+        )
+    
     # Create environment
     print("Creating environment...")
     env = create_blend_environment(
         user_1_path=user_1_path,
-        user_2_path=user_2_path if Path(user_2_path).exists() else None,
+        user_2_path=user_2_path,
         playlist_length=playlist_length
     )
     
     # Generate playlist
     print(f"Generating blend playlist (length: {playlist_length})...")
+    print(f"  Candidate pool size: {len(env.candidate_songs)} songs")
     obs, info = env.reset()
     done = False
     step = 0
     max_steps = playlist_length * 3  # Increased safety limit
     
     while not done and step < max_steps:
+        # Get valid (non-duplicate) actions
+        valid_actions = env.get_valid_actions()
+        
+        if not valid_actions:
+            # No more valid songs - stop
+            print("  No more valid songs available. Stopping.")
+            break
+        
         # Predict action
         action, _ = model.predict(obs, deterministic=deterministic)
+        
+        # Convert to int
+        if isinstance(action, np.ndarray):
+            action = int(action.item() if action.size > 0 else 0)
+        else:
+            action = int(action)
+        
+        # If predicted action is invalid (duplicate), pick best valid action
+        if action not in valid_actions:
+            # Model selected duplicate - pick best valid action instead
+            best_action = valid_actions[0]
+            best_score = float('-inf')
+            
+            # Quick evaluation of valid actions
+            for candidate_action in valid_actions[:min(10, len(valid_actions))]:
+                candidate_song = env.candidate_songs[candidate_action]
+                song_features = env.candidate_features[candidate_action]
+                sim_1 = env.preprocessor.compute_similarity(song_features, env.user_1_pref)
+                sim_2 = env.preprocessor.compute_similarity(song_features, env.user_2_pref)
+                score = (sim_1 + sim_2) / 2
+                if score > best_score:
+                    best_score = score
+                    best_action = candidate_action
+            action = best_action
         
         # Take step
         obs, reward, terminated, truncated, info = env.step(action)
         done = terminated or truncated
         step += 1
         
-        if step % 5 == 0:
-            print(f"  Added {info['playlist_length']} songs...")
+        # Debug output
+        if terminated or step % 5 == 0:
+            print(f"  Step {step}: Added '{info['selected_song']}' - Reward: {reward:.3f}, Playlist length: {info['playlist_length']}")
+            if terminated:
+                if info['playlist_length'] < playlist_length:
+                    print(f"  ⚠ Episode terminated early! Reason: {'duplicate selected' if info['playlist_length'] == len(env.current_playlist) else 'unknown'}")
         
         # Check if we've reached target length
         if info.get('playlist_length', 0) >= playlist_length:
-            print(f"  Reached target length of {playlist_length} songs!")
+            print(f"  ✓ Reached target length of {playlist_length} songs!")
             break
     
     playlist = env.get_playlist()
     
     print(f"\nGenerated playlist with {len(playlist)} songs!")
+    
+    # Compute and display evaluation metrics
+    from src.evaluation.evaluate import evaluate_playlist_quality
+    metrics = evaluate_playlist_quality(
+        playlist,
+        env.user_1_pref,
+        env.user_2_pref
+    )
+    
+    if metrics:
+        print("\n" + "=" * 60)
+        print("Playlist Quality Metrics")
+        print("=" * 60)
+        print(f"User 1 Satisfaction: {metrics['user_1_satisfaction']:.3f}")
+        print(f"User 2 Satisfaction: {metrics['user_2_satisfaction']:.3f}")
+        print(f"Balance Score: {metrics['balance']:.3f} (1.0 = perfect balance)")
+        print(f"Diversity Score: {metrics['diversity']:.3f} (higher = more diverse)")
+        print(f"Unique Artists: {metrics['num_unique_artists']}/{len(playlist)}")
+        print("=" * 60)
+    
     return playlist
 
 
@@ -104,10 +173,22 @@ def main():
         return
     
     try:
+        # Try deterministic first, if it fails, try non-deterministic
+        print("Trying with deterministic actions...")
         playlist = generate_blend_playlist(
             str(model_path),
-            playlist_length=PLAYLIST_LENGTH
+            playlist_length=PLAYLIST_LENGTH,
+            deterministic=True
         )
+        
+        # If playlist is too short, try non-deterministic
+        if len(playlist) < PLAYLIST_LENGTH * 0.5:  # Less than half the target
+            print(f"\nPlaylist too short ({len(playlist)}/{PLAYLIST_LENGTH}). Trying non-deterministic...")
+            playlist = generate_blend_playlist(
+                str(model_path),
+                playlist_length=PLAYLIST_LENGTH,
+                deterministic=False
+            )
         
         print_playlist(playlist)
         

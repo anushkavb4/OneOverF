@@ -151,12 +151,19 @@ def main():
         print("  python src/data/collect_data.py")
         return
     
+    if not user_2_path.exists():
+        print("Error: User 2 data not found!")
+        print("The blend system requires TWO users to work properly.")
+        print("Please run data collection first:")
+        print("  python src/data/collect_data.py")
+        return
+    
     try:
         # Create environment
         print("Creating environment...")
         env = create_blend_environment(
             user_1_path=str(user_1_path),
-            user_2_path=str(user_2_path) if user_2_path.exists() else None,
+            user_2_path=str(user_2_path),
             playlist_length=PLAYLIST_LENGTH
         )
         print("Environment created!")

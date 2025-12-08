@@ -25,14 +25,14 @@ MAX_CANDIDATE_SONGS = 5000  # Maximum candidate songs pool size
 
 # Reward Function Weights
 REWARD_WEIGHTS = {
-    "user_satisfaction_alpha": 0.7,  # Weight for user satisfaction (increased)
-    "diversity_beta": 0.2,            # Weight for diversity bonus
+    "user_satisfaction_alpha": 0.6,  # Weight for user satisfaction
+    "diversity_beta": 0.3,            # Weight for diversity bonus (increased)
     "repetition_penalty_gamma": 0.1,  # Weight for repetition penalty
-    "duplicate_penalty": -2.0         # Penalty for selecting duplicate (reduced from -10.0)
+    "duplicate_penalty": -2.0         # Penalty for selecting duplicate
 }
 
 # Training Parameters
-TRAINING_TIMESTEPS = 200000  # Increased from 50K for better learning
+TRAINING_TIMESTEPS = 300000  # Increased for better learning (was 200K)
 LEARNING_RATE = 0.0003       # Increased learning rate
 EXPLORATION_INITIAL_EPS = 1.0
 EXPLORATION_FINAL_EPS = 0.02  # Lower final epsilon for more exploitation
